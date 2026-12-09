@@ -23,17 +23,16 @@ use Webmozart\Assert\Assert;
 /**
  * Lands a cross-login hand-off and lets the receiving app decide what a session is.
  *
- * Only stateless receivers need this. An app whose firewall is stateful already gets a session
- * from the JWT on any URL and has nothing to land on. A stateless app has to exchange the
- * short-lived token for its own durable credentials, and that exchange is app-specific — so the
- * bundle owns the route, the claim decoding and the failure shape, and dispatches events for
- * the rest.
+ * The bundle owns the route, the claim decoding and the failure shape, and dispatches events for
+ * the rest. A stateless app exchanges the short-lived token for its own credentials in a listener.
+ * A stateful firewall keeps the user it authenticated in its session. A user that a token_received
+ * listener provisions is not logged in: the succeeded listener must log that user in itself.
  *
- * The controller deliberately re-parses the raw token instead of trusting the firewall alone:
- * BypassFailureJWTAuthenticator lets an unresolvable token through rather than returning 401,
- * so the claims are needed to provision a user the app has never seen. Parsing goes through the
- * receiver's JWT manager, which dispatches lexik's JWT_DECODED — so JWTDecodedListener still
- * enforces the audience.
+ * The controller re-parses the raw token instead of trusting the firewall alone: the firewall lets
+ * an unresolvable token through rather than returning 401, and the claims are needed to provision a
+ * user the app has never seen. Parsing goes through the receiver's JWT manager, so the same checks
+ * apply: for a `public_key` receiver the ReceiverTokenEncoder checks the audience, the issuer and
+ * the lifetime; otherwise JWTDecodedListener checks the audience.
  */
 final readonly class ReceiveController
 {
@@ -56,10 +55,11 @@ final readonly class ReceiveController
 
         $receiver = $this->receivers->get($name);
 
-        // The claims are decoded for provisioning, not for authentication — the firewall already
-        // decided that. A user can arrive with no token at all and still be authenticated, because
-        // lexik's cookie extractor accepts a session the app minted on an earlier hand-off. So a
-        // missing or unusable token is only fatal when nothing else identifies the visitor.
+        // The claims are decoded for provisioning, not for authentication: the firewall already
+        // decided that. A user can arrive with no usable token and still be authenticated, through a
+        // session of a stateful firewall or, with a cookie-reading authenticator, a session the app
+        // minted on an earlier hand-off. So a missing or unusable token is only fatal when nothing
+        // else identifies the visitor. A `public_key` receiver reads the URL token only.
         $payload = [];
         $tokenError = null;
         $tokenException = null;
