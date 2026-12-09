@@ -59,6 +59,9 @@ final readonly class TokenHandler
         return HttpUtils::composeUrl(new UrlParts($parts));
     }
 
+    /**
+     * @deprecated since 1.5, removed in 2.0 with the sign-and-redirect route. Use signUrl().
+     */
     public function getSignedRedirectUrl(string|Url $url): string
     {
         return $this->urlGenerator->generate('lingoda_crosslogin_sign_and_redirect', [

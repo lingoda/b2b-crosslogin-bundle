@@ -60,16 +60,21 @@ security:
             jwt: ~
 ```
 
-### Configuring the routes
-Finally, add the following to your `config/routes.yaml`:
-```yaml
-_lingoda_cross_login:
-    resource: '@LingodaCrossLoginBundle/config/routes.php'
-    prefix: /admin # optional, but recommended to have it behind a firewall, so it can't be accessed by unauthorized users
-```
+### Sending: sign a URL that you build on the server
+Build the target URL on the server and redirect to `TokenHandler::signUrl()`. The token's `aud` is the host of
+that URL, so the target decides who may accept the token.
 
-### Important note!
-- Keep in mind, all apps need to have the same `JWT_PUBLIC_KEY` value (`public.pem` content, not path), so the JWT token can be validated across apps.
+The `sign-and-redirect` route (`@LingodaCrossLoginBundle/config/routes.php`) is **deprecated since 1.5 and removed
+in 2.0**. It signs a token for any URL from the request, which makes it an open redirect. Do not import it.
+
+### Keys: a receiver holds only the sender's public key
+- The sender signs with its own private key (`lexik_jwt_authentication.secret_key`).
+- The receiver verifies with the sender's **public key only**, set on the receiver (`public_key`, see
+  [Receiving a cross-login](#receiving-a-cross-login)). A private key never leaves the app that signs.
+- The sender's key pair must be RSA (RS256), whatever algorithm the receiving app uses for its own tokens.
+- Give each environment its own key pair. To rotate, put the new public key in `public_key` and keep the old one in
+  `additional_public_keys` until the sender signs with the new pair. The additional keys are tried only when
+  `public_key` is a valid key: a malformed `public_key` refuses every token.
 
 ### Usage in Twig
 You can use the following Twig functions to generate JWT tokens and URLs:
@@ -77,14 +82,17 @@ You can use the following Twig functions to generate JWT tokens and URLs:
 # to generate a JWT token, use the following function:
 {{ crosslogin_generate_token(url('a_route_name_here')) }}
 
-# to generate a URL that will redirect to the signed URL, use the following function:
+# deprecated since 1.5, removed in 2.0 with the sign-and-redirect route:
 {{ crosslogin_sign_and_redirect_url('https://example.com/?foo=bar#fragment') }}
 
 # to generate a signed URL that you can use on an iFrame, use the following function:
 {{ crosslogin_sign_url('https://example.com/?foo=bar#fragment') }}
 ```
 
-### Use cases
+### Use cases (before 1.5)
+These make the receiving firewall verify with the app's **own** key pair, so the receiver must hold the sender's
+key pair. Use a `public_key` receiver instead ([Receiving a cross-login](#receiving-a-cross-login)).
+
 #### 1. Bypassing JWT token authentication failure
 If you don't want the authentication to fail if the JWT token is invalid, expired, or not provided, you can add the `BypassFailureJWTAuthenticator` to your firewall's `custom_authenticators`:
 ```yaml
@@ -120,19 +128,37 @@ security:
 
 ## Receiving a cross-login
 
-### First decide whether you need this at all
+A receiver lands the hand-off on one route, checks the token strictly, and dispatches events. The bundle owns the
+route, the token checks, the claim decoding and the failure shape. Your app decides what a session is.
 
-**If your receiving firewall is stateful, you do not.** A JWT on a stateful firewall already
-authenticates the request and Symfony persists a session, so every URL is a valid landing page.
-That is use case #2 above. Change nothing.
+- **Stateful firewall:** the firewall keeps the user that it authenticated in the session. A `succeeded` listener
+  only picks the landing page.
+- **Stateless firewall (`stateless: true`):** a `succeeded` listener exchanges the hand-off for the app's own
+  credentials, usually cookies.
+- **A user that a `token_received` listener provisions is not logged in.** `setUser()` only names the user for the
+  `succeeded` event, because the firewall already failed to authenticate. On a stateful firewall the `succeeded`
+  listener must log that user in (for example with `Security::login()`) before it redirects. A stateless app mints
+  its credentials for that user as usual.
 
-**You need a receive endpoint only when the receiving firewall is `stateless: true`.** A stateless
-app has to exchange the short-lived cross-login token for its own durable credentials — typically
-cookies — and that exchange is app-specific. The bundle owns the route, the claim decoding and the
-failure shape, and dispatches events for the rest.
+A `public_key` receiver refuses a token:
+
+- signed with a key other than `public_key` or one of `additional_public_keys`;
+- without an `aud` that this app answers to (`audiences`, or else `issuer`);
+- from another issuer, when `trusted_issuer` is set (an unset or empty value then refuses every token);
+- without `iat` or `exp`, or valid for more than 10 seconds;
+- that is not in the URL query of its own receive route.
+
+The receiver authenticator ignores the token on every other route. Another firewall that verifies with the same
+key, and reads lexik's query parameter extractor, still accepts it there. When the receiver no longer needs lexik's
+extractor, turn off `lexik_jwt_authentication.token_extractors.query_parameter`.
+
+A token is not single-use: it can be replayed until it expires, at most 10 seconds plus 5 seconds of clock skew.
+
+An empty `public_key` refuses every token, and the app still starts. So the key can come from an environment
+variable that is not set yet.
 
 The receive side is off until you opt in, so upgrading cannot give an app an endpoint it did not ask
-for. Opting in takes two steps, per receiver.
+for. Opting in takes four steps, per receiver.
 
 ### 1. Configure the receiver
 
@@ -143,12 +169,18 @@ lingoda_cross_login:
     receivers:
         my_receiver:
             default_route: app_main   # where to go when no listener sets a Response
+            public_key: '%env(default::base64:CROSS_LOGIN_PUBLIC_KEY)%'          # the sender's public key (PEM)
+            additional_public_keys: ['%env(default::base64:CROSS_LOGIN_PUBLIC_KEY_PREVIOUS)%'] # optional, for a rotation
+            # trusted_issuer: '%env(SENDER_DOMAIN)%'                  # optional: `iss` must equal it
             # error_query_parameter: crosslogin_error                  # optional, this is the default
-            # jwt_manager: lexik_jwt_authentication.jwt_manager        # optional, this is the default
 ```
 
-Receivers are named because one app can receive on behalf of several hosts. Override `jwt_manager`
-when the app verifies cross-login tokens with a different key than it signs its own tokens with.
+Receivers are named because one app can receive on behalf of several hosts. With `public_key`, the bundle
+registers `lingoda_cross_login.receiver.<name>.authenticator` and `.jwt_manager` for the receiver.
+`default::` keeps a missing variable from breaking the container: the receiver then refuses every token.
+
+`jwt_manager` (before 1.5) still works: the receiver then verifies with that manager and none of the checks above
+apply. Do not set both.
 
 ### 2. Import the route
 
@@ -178,16 +210,20 @@ my_cross_login:
     stateless: true
     provider: my_user_provider
     jwt:
-        authenticator: Lingoda\CrossLoginBundle\Security\Authenticator\BypassFailureJWTAuthenticator
+        authenticator: lingoda_cross_login.receiver.my_receiver.authenticator
 ```
+
+On a stateful app, put the same `jwt.authenticator` on the firewall that already covers the route instead. It
+acts only on the receive route, so the other pages of that firewall do not accept the token.
 
 ```yaml
 # config/packages/security.yaml — access_control
 - { path: ^/cross-login, host: '%my_public_domain%', roles: PUBLIC_ACCESS }
 ```
 
-`PUBLIC_ACCESS` is required: `BypassFailureJWTAuthenticator` lets an unusable token through instead
-of returning 401, so the controller can dispatch a failure your app can redirect on.
+`PUBLIC_ACCESS` is required: the receiver authenticator lets an unusable token through instead of returning 401,
+so the controller can dispatch a failure your app can redirect on. Without it, a stateful firewall's entry point
+saves the receive URL, token included, as the page to open after the login.
 
 ### 4. Listen
 
@@ -215,6 +251,9 @@ final readonly class MyCrossLoginListener
     }
 }
 ```
+
+A `succeeded` listener that picks the landing page from a claim must accept only pages of its own app, for
+example paths under one prefix. Otherwise the receiver becomes an open redirect.
 
 If no listener sets a Response the controller redirects to `default_route`, and on failure it adds
 the reason as a query parameter — `?crosslogin_error=invalid_token`. The codes are

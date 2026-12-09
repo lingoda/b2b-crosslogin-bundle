@@ -15,7 +15,7 @@ use Psr\Container\ContainerInterface;
  * what keeps this feature invisible to apps that cross-login into a stateful firewall and never
  * needed a landing endpoint.
  *
- * @phpstan-type ReceiverConfig array{default_route: string, error_query_parameter: string, jwt_manager: string}
+ * @phpstan-type ReceiverConfig array{default_route: string, error_query_parameter: string, jwt_manager: string, public_key?: ?string, additional_public_keys?: list<string>, trusted_issuer?: ?string}
  */
 final readonly class Receivers
 {
