@@ -1,11 +1,16 @@
 # Lingoda B2B Cross-Login Bundle
-This bundle provides a way to cross-login between apps on B2B.
 
-### Installation
+This bundle hands a logged-in user from one Lingoda app to another. The sender signs a short-lived JWT for the
+target URL. The receiver checks it with the sender's public key and logs the user in.
+
+## Installation
+
 ```bash
 composer require lingoda/b2b-crosslogin-bundle
 ```
-Then add the bundle to your `config/bundles.php`, if it is not added automatically:
+
+Add the bundle to `config/bundles.php` if Flex did not:
+
 ```php
 return [
     // ...
@@ -13,118 +18,41 @@ return [
 ];
 ```
 
-### Configuration
-Add the following configuration to your `config/packages/lingoda_cross_login.yaml`:
-```yaml
-lingoda_cross_login:
-    # This should match the value of lexik_jwt_authentication.query_parameter.name parameter,
-    # if LexikJWTAuthenticationBundle built-in authenticator is used
-    query_parameter_name: bearer
-    issuer: 'https://your-issuer.com'
-    # this overrides the value from LexikJWTAuthenticationBundle configuration, only for the cross-bundle JWT token,
-    # and it will not affect other tokens generated via LexikJWTAuthenticationBundle
-    token_ttl: 5 # in seconds; make it as short as possible, to minimize the risk of token theft; Maximum allowed value is 10, minimum is 1; Default and recommended value is 5
-```
-!!! For security reasons, the `audience` of a generated token on one app has to match the `issuer` of the other app,
-and vice versa. Tokens that do not match this requirement will be rejected.
-The `audience` is automatically generated from the `host` and `port` of the URL provided.
+## Keys
 
-The following statements should be true, in order to have a successful cross-login:
-- App A `issuer` ENV var = App B JWT token `audience` (`aud`)
-- App B `issuer` ENV var = App A JWT token `audience` (`aud`)
-
-### Configuration for LexikJWTAuthenticationBundle
-Add the following configuration to your `config/packages/lexik_jwt_authentication.yaml`:
-```yaml
-lexik_jwt_authentication:
-    secret_key: '%env(resolve:JWT_SECRET_KEY)%'
-    public_key: '%env(resolve:JWT_PUBLIC_KEY)%'
-    pass_phrase: '%env(JWT_PASSPHRASE)%'
-    token_ttl: 3600
-    token_extractors:
-        # if LexikJWTAuthenticationBundle is not used for anything else, you can disable other extractors
-#        authorization_header:
-#            enabled: false
-        query_parameter:
-            enabled: true
-            name: bearer
-```
-
-### Configuring the firewall
-Then, add the following configuration to your `config/packages/security.yaml`:
-```yaml
-security:
-    firewalls:
-        your-firewall-name:
-            # ...
-            jwt: ~
-```
-
-### Sending: sign a URL that you build on the server
-Build the target URL on the server and redirect to `TokenHandler::signUrl()`. The token's `aud` is the host of
-that URL, so the target decides who may accept the token.
-
-The `sign-and-redirect` route (`@LingodaCrossLoginBundle/config/routes.php`) is **deprecated since 1.5 and removed
-in 2.0**. It signs a token for any URL from the request, which makes it an open redirect. Do not import it.
-
-### Keys: a receiver holds only the sender's public key
-- The sender signs with its own private key (`lexik_jwt_authentication.secret_key`).
-- The receiver verifies with the sender's **public key only**, set on the receiver (`public_key`, see
-  [Receiving a cross-login](#receiving-a-cross-login)). A private key never leaves the app that signs.
+- The sender signs with its own private key: `lexik_jwt_authentication.secret_key`.
+- The receiver verifies with the sender's **public key only**, set on the receiver (`public_key`). A private key
+  never leaves the app that signs.
 - The sender's key pair must be RSA (RS256), whatever algorithm the receiving app uses for its own tokens.
 - Give each environment its own key pair. To rotate, put the new public key in `public_key` and keep the old one in
   `additional_public_keys` until the sender signs with the new pair. The additional keys are tried only when
   `public_key` is a valid key: a malformed `public_key` refuses every token.
 
-### Usage in Twig
-You can use the following Twig functions to generate JWT tokens and URLs:
-```twig
-# to generate a JWT token, use the following function:
-{{ crosslogin_generate_token(url('a_route_name_here')) }}
+## Configuration
 
-# deprecated since 1.5, removed in 2.0 with the sign-and-redirect route:
-{{ crosslogin_sign_and_redirect_url('https://example.com/?foo=bar#fragment') }}
-
-# to generate a signed URL that you can use on an iFrame, use the following function:
-{{ crosslogin_sign_url('https://example.com/?foo=bar#fragment') }}
-```
-
-### Use cases (before 1.5)
-These make the receiving firewall verify with the app's **own** key pair, so the receiver must hold the sender's
-key pair. Use a `public_key` receiver instead ([Receiving a cross-login](#receiving-a-cross-login)).
-
-#### 1. Bypassing JWT token authentication failure
-If you don't want the authentication to fail if the JWT token is invalid, expired, or not provided, you can add the `BypassFailureJWTAuthenticator` to your firewall's `custom_authenticators`:
 ```yaml
-# config/packages/security.yaml
-security:
-    firewalls:
-        your-firewall-name:
-            # ...
-            jwt:
-                authenticator: Lingoda\CrossLoginBundle\Security\Authenticator\BypassFailureJWTAuthenticator
-```
-And register the authenticator in your `config/services.yaml`:
-```yaml
-services:
-    # ...
-    Lingoda\CrossLoginBundle\Security\Authenticator\BypassFailureJWTAuthenticator:
-        parent: lexik_jwt_authentication.security.jwt_authenticator
+# config/packages/lingoda_cross_login.yaml
+lingoda_cross_login:
+    issuer: '%env(APP_DOMAIN)%'   # this app's host: the `iss` of the tokens it signs
+    query_parameter_name: bearer  # the URL parameter that carries the token
+    token_ttl: 5                  # seconds a signed token lives: 1 to 10, default 5
+    # audiences: [...]            # hosts this app receives for; default: [issuer]
 ```
 
-#### 2. Stateful cross-login
-If you want to make the cross-login stateful, add the `jwt` configuration to a stateful firewall, e.g.:
-```yaml
-# config/packages/security.yaml
-security:
-    firewalls:
-        admin:
-            # ...
-            jwt: ~
-            form_login: ~
-            entry_point: form_login
-            # ... do not add stateless: true to this firewall, as it will make the cross-login stateless
+The `aud` of a token is the host (and port) of the target URL. A receiver accepts a token only for a host in
+`audiences`, or else its own `issuer`.
+
+## Sending
+
+Build the target URL on the server and redirect to `TokenHandler::signUrl()`:
+
+```php
+return new RedirectResponse($tokenHandler->signUrl($receiveUrlOfTheOtherApp, ['targetPath' => $page]));
 ```
+
+- The token is for the logged-in user, with `iss` = your `issuer` and `aud` = the host of the target URL.
+- Extra claims, such as a landing page, go in the second argument. Never take the target URL from the request.
+- In Twig: `crosslogin_sign_url(url)` signs a URL, and `crosslogin_generate_token(url)` returns only the token.
 
 ## Receiving a cross-login
 
@@ -140,7 +68,7 @@ route, the token checks, the claim decoding and the failure shape. Your app deci
   listener must log that user in (for example with `Security::login()`) before it redirects. A stateless app mints
   its credentials for that user as usual.
 
-A `public_key` receiver refuses a token:
+A receiver refuses a token:
 
 - signed with a key other than `public_key` or one of `additional_public_keys`;
 - without an `aud` that this app answers to (`audiences`, or else `issuer`);
@@ -175,12 +103,9 @@ lingoda_cross_login:
             # error_query_parameter: crosslogin_error                  # optional, this is the default
 ```
 
-Receivers are named because one app can receive on behalf of several hosts. With `public_key`, the bundle
-registers `lingoda_cross_login.receiver.<name>.authenticator` and `.jwt_manager` for the receiver.
+Receivers are named because one app can receive on behalf of several hosts. For each receiver the bundle
+registers `lingoda_cross_login.receiver.<name>.authenticator` and `.jwt_manager`. `public_key` is required.
 `default::` keeps a missing variable from breaking the container: the receiver then refuses every token.
-
-`jwt_manager` (before 1.5) still works: the receiver then verifies with that manager and none of the checks above
-apply. Do not set both.
 
 ### 2. Import the route
 
@@ -195,7 +120,7 @@ my_cross_login:
 ```
 
 The bundle does not register the route itself, because only your app knows the host constraint and
-the ordering — in an app with a catch-all route, this **must** be registered before that catch-all.
+the ordering: in an app with a catch-all route, this **must** be registered before that catch-all.
 The route is named `receive`, so `name_prefix` is required to keep several receivers distinct.
 `Lingoda\CrossLoginBundle\Routing\CrossLoginRoutes::RECEIVE_PATH` holds the recommended full path,
 for senders in other apps that cannot generate the route.
@@ -203,7 +128,7 @@ for senders in other apps that cannot generate the route.
 ### 3. Give the route a firewall
 
 ```yaml
-# config/packages/security.yaml — above your catch-all firewall, first match wins
+# config/packages/security.yaml: above your catch-all firewall, first match wins
 my_cross_login:
     host: '%my_public_domain%'
     pattern: ^/cross-login
@@ -217,7 +142,7 @@ On a stateful app, put the same `jwt.authenticator` on the firewall that already
 acts only on the receive route, so the other pages of that firewall do not accept the token.
 
 ```yaml
-# config/packages/security.yaml — access_control
+# config/packages/security.yaml: access_control
 - { path: ^/cross-login, host: '%my_public_domain%', roles: PUBLIC_ACCESS }
 ```
 
@@ -233,8 +158,8 @@ can never be triggered by a different receiver's hand-off.
 | Event name | Object | Use it to |
 |---|---|---|
 | `lingoda_crosslogin.<receiver>.token_received` | `CrossLoginTokenReceivedEvent` | inspect claims; `setUser()` to provision a user the app has not seen |
-| `lingoda_crosslogin.<receiver>.succeeded` | `CrossLoginSucceededEvent` | `setResponse()` — mint your session and redirect |
-| `lingoda_crosslogin.<receiver>.failed` | `CrossLoginFailedEvent` | `setResponse()` — usually a redirect to your own login |
+| `lingoda_crosslogin.<receiver>.succeeded` | `CrossLoginSucceededEvent` | `setResponse()`: mint your session and redirect |
+| `lingoda_crosslogin.<receiver>.failed` | `CrossLoginFailedEvent` | `setResponse()`: usually a redirect to your own login |
 
 ```php
 #[AsEventListener(event: 'lingoda_crosslogin.my_receiver.succeeded')]
@@ -256,9 +181,20 @@ A `succeeded` listener that picks the landing page from a claim must accept only
 example paths under one prefix. Otherwise the receiver becomes an open redirect.
 
 If no listener sets a Response the controller redirects to `default_route`, and on failure it adds
-the reason as a query parameter — `?crosslogin_error=invalid_token`. The codes are
+the reason as a query parameter, for example `?crosslogin_error=invalid_token`. The codes are
 `missing_token`, `invalid_token` and `unknown_user` (`CrossLoginError`). An exception message is
 never put in the URL.
 
-### Dependencies
+## Upgrading from 1.x
+
+- **Sign-and-redirect is gone:** the route `@LingodaCrossLoginBundle/config/routes.php`, `SignAndRedirectController`,
+  `TokenHandler::getSignedRedirectUrl()` and the Twig function `crosslogin_sign_and_redirect_url`. Remove the route
+  import, build the target on the server and redirect to `TokenHandler::signUrl()`.
+- **Every receiver needs `public_key`;** the `jwt_manager` option is gone. Set the sender's public key, and put
+  `lingoda_cross_login.receiver.<name>.authenticator` on the receive route's firewall.
+- **A firewall that used `BypassFailureJWTAuthenticator` or `jwt: ~` to accept another app's token** verifies with
+  the app's own key pair. Move it to a receiver: it holds only the sender's public key, and it checks the token
+  strictly.
+
+## Dependencies
 - [LexikJWTAuthenticationBundle](https://github.com/lexik/LexikJWTAuthenticationBundle) is used for JWT token generating.

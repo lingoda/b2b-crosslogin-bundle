@@ -81,9 +81,8 @@ class LingodaCrossLoginBundleTest extends TestCase
             'receivers' => [
                 'first_app' => [
                     'default_route' => 'first_app_main',
+                    'public_key' => 'pem',
                     'error_query_parameter' => 'crosslogin_error',
-                    'jwt_manager' => 'lexik_jwt_authentication.jwt_manager',
-                    'public_key' => null,
                     'additional_public_keys' => [],
                     'trusted_issuer' => null,
                 ],
@@ -95,7 +94,7 @@ class LingodaCrossLoginBundleTest extends TestCase
                 'token_ttl' => 10,
                 'audiences' => ['first.host', 'second.host'],
                 'receivers' => [
-                    'first_app' => ['default_route' => 'first_app_main'],
+                    'first_app' => ['default_route' => 'first_app_main', 'public_key' => 'pem'],
                 ],
             ]
         ]));
@@ -167,8 +166,8 @@ class LingodaCrossLoginBundleTest extends TestCase
             'lingoda_cross_login' => [
                 'issuer' => 'issuer',
                 'receivers' => [
-                    'first_app' => ['default_route' => 'first_app_main'],
-                    'second_app' => ['default_route' => 'second_app_main', 'jwt_manager' => 'app.other_jwt_manager'],
+                    'first_app' => ['default_route' => 'first_app_main', 'public_key' => 'first-pem'],
+                    'second_app' => ['default_route' => 'second_app_main', 'public_key' => 'second-pem'],
                 ],
             ],
         ], $container);
@@ -176,41 +175,41 @@ class LingodaCrossLoginBundleTest extends TestCase
         self::assertSame([
             'first_app' => [
                 'default_route' => 'first_app_main',
+                'public_key' => 'first-pem',
                 'error_query_parameter' => 'crosslogin_error',
-                'jwt_manager' => 'lexik_jwt_authentication.jwt_manager',
-                'public_key' => null,
                 'additional_public_keys' => [],
                 'trusted_issuer' => null,
             ],
             'second_app' => [
                 'default_route' => 'second_app_main',
-                'jwt_manager' => 'app.other_jwt_manager',
+                'public_key' => 'second-pem',
                 'error_query_parameter' => 'crosslogin_error',
-                'public_key' => null,
                 'additional_public_keys' => [],
                 'trusted_issuer' => null,
             ],
         ], $container->getParameter('lingoda_cross_login.receivers'));
 
         self::assertTrue($container->hasDefinition(Receivers::class));
+        self::assertSame(
+            'first-pem',
+            $container->getDefinition('lingoda_cross_login.receiver.first_app.key_loader')->getArgument(0),
+        );
+        self::assertSame(
+            'second-pem',
+            $container->getDefinition('lingoda_cross_login.receiver.second_app.key_loader')->getArgument(0),
+        );
     }
 
     #[Test]
-    public function receiverRefusesBothPublicKeyAndJwtManager(): void
+    public function aReceiverWithoutPublicKeyIsAConfigurationError(): void
     {
         self::expectException(InvalidConfigurationException::class);
-        self::expectExceptionMessage('Set either "public_key" or "jwt_manager" on a receiver, not both');
+        self::expectExceptionMessage('The child config "public_key" under "lingoda_cross_login.receivers.first_app" must be configured');
 
         (new Processor())->processConfiguration($this->getConfiguration(), [
             'lingoda_cross_login' => [
                 'issuer' => 'issuer',
-                'receivers' => [
-                    'first_app' => [
-                        'default_route' => 'first_app_main',
-                        'jwt_manager' => 'app.other_jwt_manager',
-                        'public_key' => 'pem',
-                    ],
-                ],
+                'receivers' => ['first_app' => ['default_route' => 'first_app_main']],
             ],
         ]);
     }
@@ -271,17 +270,6 @@ class LingodaCrossLoginBundleTest extends TestCase
         self::assertSame(['issuer'], $encoder->getArgument(1));
         self::assertNull($encoder->getArgument(2));
         self::assertFalse($encoder->getArgument(3));
-    }
-
-    #[Test]
-    public function aReceiverWithoutPublicKeyGetsNoServicesOfItsOwn(): void
-    {
-        $container = $this->loadReceivers([
-            'receivers' => ['first_app' => ['default_route' => 'first_app_main']],
-        ]);
-
-        self::assertFalse($container->hasDefinition('lingoda_cross_login.receiver.first_app.jwt_manager'));
-        self::assertFalse($container->hasDefinition('lingoda_cross_login.receiver.first_app.authenticator'));
     }
 
     #[Test]

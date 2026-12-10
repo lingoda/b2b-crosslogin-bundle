@@ -206,7 +206,9 @@ class ReceiveControllerTest extends TestCase
                 ['first_app' => [
                     'default_route' => 'first_app_main',
                     'error_query_parameter' => 'crosslogin_error',
-                    'jwt_manager' => 'lexik_jwt_authentication.jwt_manager',
+                    'public_key' => 'pem',
+                    'additional_public_keys' => [],
+                    'trusted_issuer' => null,
                 ]],
                 new ServiceLocator(['first_app' => static fn (): JWTTokenManagerInterface => $jwtManager]),
             ),

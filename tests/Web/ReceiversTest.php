@@ -45,31 +45,15 @@ class ReceiversTest extends TestCase
         (new Receivers([], new ServiceLocator([])))->get('first_app');
     }
 
-    #[Test]
-    public function aJwtManagerOfTheWrongTypeIsRejected(): void
-    {
-        $receivers = new Receivers(
-            ['first_app' => [
-                'default_route' => 'first_app_main',
-                'error_query_parameter' => 'crosslogin_error',
-                'jwt_manager' => 'app.not_a_jwt_manager',
-            ]],
-            new ServiceLocator(['first_app' => static fn (): \stdClass => new \stdClass()]),
-        );
-
-        self::expectException(UnknownReceiverException::class);
-        self::expectExceptionMessage('app.not_a_jwt_manager');
-
-        $receivers->get('first_app');
-    }
-
     private function receivers(JWTTokenManagerInterface $jwtManager): Receivers
     {
         return new Receivers(
             ['first_app' => [
                 'default_route' => 'first_app_main',
                 'error_query_parameter' => 'crosslogin_error',
-                'jwt_manager' => 'lexik_jwt_authentication.jwt_manager',
+                'public_key' => 'pem',
+                'additional_public_keys' => [],
+                'trusted_issuer' => null,
             ]],
             new ServiceLocator(['first_app' => static fn (): JWTTokenManagerInterface => $jwtManager]),
         );

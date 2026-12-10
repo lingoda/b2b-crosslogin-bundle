@@ -23,14 +23,4 @@ final class UnknownReceiverException extends \LogicException
             $configured === [] ? '<none>' : implode(', ', $configured),
         ));
     }
-
-    public static function badJwtManager(string $name, string $serviceId): self
-    {
-        return new self(\sprintf(
-            'Service "%s" configured as jwt_manager for cross-login receiver "%s" does not implement %s.',
-            $serviceId,
-            $name,
-            \Lexik\Bundle\JWTAuthenticationBundle\Services\JWTTokenManagerInterface::class,
-        ));
-    }
 }

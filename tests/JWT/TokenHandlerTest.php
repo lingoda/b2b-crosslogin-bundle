@@ -10,7 +10,6 @@ use Lingoda\CrossLoginBundle\ValueObject\Url;
 use PHPUnit\Framework\Attributes\Test;
 use PHPUnit\Framework\MockObject\MockObject;
 use PHPUnit\Framework\TestCase;
-use Symfony\Component\Routing\Generator\UrlGeneratorInterface;
 use Symfony\Component\Security\Core\Authentication\Token\Storage\TokenStorageInterface;
 use Symfony\Component\Security\Core\Authentication\Token\TokenInterface;
 use Symfony\Component\Security\Core\Exception\AccessDeniedException;
@@ -20,7 +19,6 @@ class TokenHandlerTest extends TestCase
 {
     private TokenStorageInterface&MockObject $tokenStorage;
     private JWTTokenManagerInterface&MockObject $jwtTokenManager;
-    private UrlGeneratorInterface&MockObject $urlGenerator;
     private TokenHandler $handler;
 
     protected function setUp(): void
@@ -29,11 +27,9 @@ class TokenHandlerTest extends TestCase
 
         $this->tokenStorage = $this->createMock(TokenStorageInterface::class);
         $this->jwtTokenManager = $this->createMock(JWTTokenManagerInterface::class);
-        $this->urlGenerator = $this->createMock(UrlGeneratorInterface::class);
         $this->handler = new TokenHandler(
             $this->tokenStorage,
             $this->jwtTokenManager,
-            $this->urlGenerator,
             'token',
             'issuer',
             300
@@ -46,7 +42,7 @@ class TokenHandlerTest extends TestCase
         self::expectException(\InvalidArgumentException::class);
         self::expectExceptionMessage('Token parameter name must not be empty');
 
-        new TokenHandler($this->tokenStorage, $this->jwtTokenManager, $this->urlGenerator, '', 'issuer', null);
+        new TokenHandler($this->tokenStorage, $this->jwtTokenManager, '', 'issuer', null);
     }
 
     #[Test]
@@ -134,17 +130,5 @@ class TokenHandlerTest extends TestCase
         ;
 
         self::assertEquals('https://example.com/?token=some-token', $this->handler->signUrl(urlencode('https://example.com'), ['role' => 'admin']));
-    }
-
-    #[Test]
-    public function signAndRedirectUrl(): void
-    {
-        $this->urlGenerator
-            ->expects(self::once())
-            ->method('generate')
-            ->with('lingoda_crosslogin_sign_and_redirect', ['url' => urlencode('https://example.com')])
-            ->willReturn('/redirect-url?url=https%3A%2F%2Fexample.com')
-        ;
-        self::assertEquals('/redirect-url?url=https%3A%2F%2Fexample.com', $this->handler->getSignedRedirectUrl('https://example.com'));
     }
 }
