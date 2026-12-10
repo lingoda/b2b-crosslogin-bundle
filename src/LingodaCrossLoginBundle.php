@@ -26,8 +26,6 @@ use Webmozart\Assert\Assert;
 
 class LingodaCrossLoginBundle extends AbstractBundle
 {
-    private const string DEFAULT_JWT_MANAGER = 'lexik_jwt_authentication.jwt_manager';
-
     /**
      * Leeway, in seconds, between the clocks of the sender and the receiver.
      */
@@ -69,11 +67,8 @@ class LingodaCrossLoginBundle extends AbstractBundle
                             ->scalarNode('error_query_parameter')
                                 ->defaultValue('crosslogin_error')
                             ->end() // error_query_parameter
-                            ->scalarNode('jwt_manager')
-                                ->defaultValue(self::DEFAULT_JWT_MANAGER)
-                            ->end() // jwt_manager
                             ->scalarNode('public_key')
-                                ->defaultNull()
+                                ->isRequired()
                             ->end() // public_key: the sender's public key; the bundle builds the receiver's services
                             ->arrayNode('additional_public_keys')
                                 ->scalarPrototype()->end()
@@ -82,11 +77,6 @@ class LingodaCrossLoginBundle extends AbstractBundle
                             ->scalarNode('trusted_issuer')
                                 ->defaultNull()
                             ->end() // trusted_issuer: the sender's host; when set, `iss` must equal it
-                        ->end()
-                        ->validate()
-                            ->ifTrue(static fn (array $receiver): bool => null !== $receiver['public_key']
-                                && self::DEFAULT_JWT_MANAGER !== $receiver['jwt_manager'])
-                            ->thenInvalid('Set either "public_key" or "jwt_manager" on a receiver, not both: %s')
                         ->end()
                     ->end()
                     ->defaultValue([])
@@ -101,7 +91,6 @@ class LingodaCrossLoginBundle extends AbstractBundle
     public function loadExtension(array $config, ContainerConfigurator $container, ContainerBuilder $builder): void
     {
         $container->import('../config/services.php');
-        $container->import('../config/controllers.php');
         $container->import('../config/twig.php');
         $container->import('../config/receive.php');
 
@@ -124,9 +113,8 @@ class LingodaCrossLoginBundle extends AbstractBundle
     }
 
     /**
-     * The JWT manager is per-receiver — an app may verify cross-login tokens with a different
-     * key than it signs its own with — so the managers go in a locator keyed by receiver name
-     * and are only instantiated for the receiver actually being served.
+     * Each receiver has its own JWT manager, which verifies with the sender's public key. The
+     * managers go in a locator keyed by receiver name, so only the receiver being served is built.
      *
      * @param array<string, mixed> $receivers
      * @param list<mixed> $acceptedAudiences
@@ -137,11 +125,9 @@ class LingodaCrossLoginBundle extends AbstractBundle
         foreach ($receivers as $name => $receiver) {
             Assert::isArray($receiver);
             Assert::string($name);
-            $jwtManager = null !== ($receiver['public_key'] ?? null)
-                ? $this->registerPublicKeyReceiver($builder, $name, $receiver, $acceptedAudiences)
-                : $receiver['jwt_manager'] ?? self::DEFAULT_JWT_MANAGER;
-            Assert::stringNotEmpty($jwtManager);
-            $jwtManagers[$name] = new Reference($jwtManager);
+            $jwtManagers[$name] = new Reference(
+                $this->registerPublicKeyReceiver($builder, $name, $receiver, $acceptedAudiences),
+            );
         }
 
         $builder
